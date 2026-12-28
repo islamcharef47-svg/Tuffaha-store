@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>لوحة تحكم المتجر</title>
+<style>
+:root{--bg:#0f1220;--panel:#181c2f;--line:#2a2f47;--mut:#a3a8bf;--s1:#3987e5}
+*{box-sizing:border-box;margin:0}
+[hidden]{display:none!important}
+body{background:var(--bg);color:#fff;font-family:system-ui,sans-serif;padding:16px;line-height:1.5}
+main{max-width:1000px;margin:auto;display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;min-width:0}
+input,select,button{font:inherit;color:#fff;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+button{cursor:pointer}
+form{display:grid;gap:10px;max-width:360px;margin:40px auto;width:100%}
+.row{display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;align-items:center}
+#cards{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+#cards strong{display:block;font-size:1.4rem}
+.mut{color:var(--mut);font-size:.85rem}
+#chart{display:flex;align-items:flex-end;gap:2px;height:180px;direction:ltr;border-bottom:1px solid var(--line)}
+#chart div{flex:1;height:100%;display:flex;align-items:flex-end;cursor:pointer}
+#chart i{display:block;width:100%;background:var(--s1);border-radius:4px 4px 0 0}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:.9rem}
+td,th{text-align:start;padding:8px;border-bottom:1px solid var(--line)}
+#msg{color:#fbbf24;text-align:center}
+</style>
+</head>
+<body>
+<main>
+<p id="msg" role="alert"></p>
+<form id="login">
+<h1>دخول المدير</h1>
+<input id="email" type="email" placeholder="البريد الإلكتروني" autocomplete="username" required>
+<input id="pass" type="password" placeholder="كلمة السر" autocomplete="current-password" required>
+<button>دخول</button>
+</form>
+<div id="dash" hidden style="display:grid;gap:16px;grid-template-columns:minmax(0,1fr)">
+<div class="row">
+<h1>لوحة التحكم</h1>
+<div class="row">
+<select id="period" aria-label="الفترة"><option value="7">7 أيام</option><option value="30" selected>30 يومًا</option><option value="365">سنة</option></select>
+<button id="refresh" type="button">تحديث</button>
+<button id="logout" type="button">خروج</button>
+</div>
+</div>
+<section id="cards"></section>
+<section class="panel"><h2>الإيرادات اليومية</h2><p id="tip" class="mut"></p><div id="chart"></div></section>
+<section class="panel"><h2>المنتجات الأكثر شراءً</h2><div class="scroll"><table><thead><tr><th>المنتج</th><th>القطع المباعة</th><th>الإيراد</th></tr></thead><tbody id="top"></tbody></table></div></section>
+<section class="panel"><h2>الزبائن الأكثر شراءً</h2><div class="scroll"><table><thead><tr><th>الزبون</th><th>الهاتف</th><th>عدد الطلبات</th><th>مجموع المشتريات</th></tr></thead><tbody id="buyers"></tbody></table></div></section>
+<section class="panel"><h2>الطلبات</h2><div class="scroll"><table><thead><tr><th>التاريخ</th><th>الزبون</th><th>الهاتف</th><th>المبلغ</th><th>الحالة</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+</div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const db = supabase.createClient('https://ufxicskjcthuazdymjdy.supabase.co', 'sb_publishable_xxah_TjLo-K4YHi0mQyVkg_dA-gGq93');
+const $ = id => document.getElementById(id);
+const money = n => Math.round(n).toLocaleString('en') + ' دج';
+const STATUS = {new:'جديد', contacted:'تم الاتصال', shipping:'قيد الشحن', done:'مكتمل', cancelled:'ملغى'};
+// customer data is untrusted: always insert it as text, never as HTML
+const el = (tag, text) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; return e; };
+const tr = cells => { const r = el('tr'); cells.forEach(c => { const td = el('td'); td.append(c); r.append(td); }); return r; };
+const dayKey = d => d.toLocaleDateString('en-CA');
+
+async function load() {
+  $('msg').textContent = 'جارٍ التحميل...';
+  const days = +$('period').value;
+  const since = new Date(); since.setHours(0,0,0,0); since.setDate(since.getDate() - days + 1);
+  const orders = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from('orders').select('id,customer_name,phone,total,status,items,created_at')
+      .gte('created_at', since.toISOString()).order('created_at', { ascending: false }).order('id').range(from, from + 999);
+    if (error) { $('msg').textContent = 'تعذر تحميل الطلبات: ' + error.message; return; }
+    orders.push(...data);
+    if (data.length < 1000) break;
+  }
+  $('msg').textContent = '';
+  render(orders, since, days);
+}
+
+function render(orders, since, days) {
+  const valid = orders.filter(o => o.status !== 'cancelled');
+  const revenue = valid.reduce((s, o) => s + o.total, 0);
+  $('cards').replaceChildren(...[
+    ['الإيرادات', money(revenue)],
+    ['الطلبات', valid.length],
+    ['العملاء', new Set(valid.map(o => o.phone.trim())).size],
+    ['متوسط الطلب', money(valid.length ? revenue / valid.length : 0)]
+  ].map(([t, v]) => { const d = el('div'); d.className = 'panel'; const s = el('span', t); s.className = 'mut'; d.append(s, el('strong', v)); return d; }));
+
+  const daily = new Map();
+  for (let i = 0; i < days; i++) { const d = new Date(since); d.setDate(d.getDate() + i); daily.set(dayKey(d), 0); }
+  valid.forEach(o => { const k = dayKey(new Date(o.created_at)); if (daily.has(k)) daily.set(k, daily.get(k) + o.total); });
+  const max = Math.max(1, ...daily.values());
+  $('tip').textContent = 'المس عمودًا لرؤية اليوم وقيمته';
+  $('chart').style.gap = days > 60 ? '0' : '2px';
+  $('chart').replaceChildren(...[...daily].map(([k, v]) => {
+    const col = el('div'), bar = el('i');
+    bar.style.height = v / max * 100 + '%';
+    col.title = k + ': ' + money(v);
+    col.onclick = col.onmouseenter = () => $('tip').textContent = col.title;
+    col.append(bar); return col;
+  }));
+
+  const products = new Map();
+  val
