@@ -105,4 +105,59 @@ function render(orders, since, days) {
   }));
 
   const products = new Map();
-  val
+    valid.forEach(o => (Array.isArray(o.items) ? o.items : []).forEach(it => {
+    const p = products.get(it?.product_id) || { name: String(it?.name ?? '—'), qty: 0, sum: 0 };
+    const q = Number(it?.quantity) || 0;
+    p.qty += q; p.sum += q * (Number(it?.price) || 0);
+    products.set(it?.product_id, p);
+  }));
+  $('top').replaceChildren(...[...products.values()].sort((a, b) => b.qty - a.qty).slice(0, 10).map(p => tr([p.name, p.qty, money(p.sum)])));
+
+  const buyers = new Map();
+  valid.forEach(o => {
+    const key = o.phone.replace(/\s+/g, '');
+    const b = buyers.get(key) || { name: o.customer_name, phone: o.phone, count: 0, sum: 0 };
+    b.count++; b.sum += o.total; buyers.set(key, b);
+  });
+  $('buyers').replaceChildren(...[...buyers.values()].sort((a, b) => b.sum - a.sum).slice(0, 10).map(b => tr([b.name, b.phone, b.count, money(b.sum)])));
+
+  $('rows').replaceChildren(...orders.slice(0, 50).map(o => {
+    const sel = el('select');
+    sel.setAttribute('aria-label', 'حالة الطلب');
+    for (const [v, t] of Object.entries(STATUS)) sel.add(new Option(t, v, false, v === o.status));
+    sel.onchange = async () => {
+      const { error } = await db.from('orders').update({ status: sel.value }).eq('id', o.id);
+      if (error) { sel.value = o.status; $('msg').textContent = 'تعذر تغيير الحالة: ' + error.message; }
+      else load();
+    };
+    return tr([new Date(o.created_at).toLocaleDateString('ar-DZ'), o.customer_name, o.phone, money(o.total), sel]);
+  }));
+}
+
+async function start() {
+  const { data: { session } } = await db.auth.getSession();
+  let owner = false;
+  if (session) {
+    const { data, error } = await db.rpc('is_owner');
+    owner = !error && data === true;
+    if (!owner) { await db.auth.signOut(); $('msg').textContent = 'هذا الحساب ليس حساب المالك'; }
+  }
+  $('login').hidden = owner;
+  $('dash').hidden = !owner;
+  if (owner) load();
+}
+
+$('login').onsubmit = async e => {
+  e.preventDefault();
+  $('msg').textContent = '';
+  const { error } = await db.auth.signInWithPassword({ email: $('email').value, password: $('pass').value });
+  if (error) { $('msg').textContent = 'فشل الدخول: ' + error.message; return; }
+  $('pass').value = '';
+  start();
+};
+$('logout').onclick = async () => { await db.auth.signOut(); location.reload(); };
+$('period').onchange = $('refresh').onclick = load;
+start();
+</script>
+</body>
+</html>
