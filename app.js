@@ -30,3 +30,27 @@ window.deleteProduct=async id=>{if(!confirm('هل تريد حذف المنتج؟
 async function loadOrders(){if(!db)return;const {data,error}=await db.from('orders').select('*').order('created_at',{ascending:false});if(error){$('ordersList').textContent='تعذر جلب الطلبات.';return}$('ordersList').innerHTML=`<table><tr><th>الزبون</th><th>الهاتف</th><th>العنوان</th><th>الطلب</th><th>الحالة</th></tr>${(data||[]).map(o=>`<tr><td>${safe(o.customer_name)}</td><td><a href="tel:${safe(o.phone)}">${safe(o.phone)}</a></td><td>${safe(o.address)}</td><td>${money(o.total)}</td><td><select onchange="updateStatus('${o.id}',this.value)"><option value="new" ${o.status==='new'?'selected':''}>جديد</option><option value="contacted" ${o.status==='contacted'?'selected':''}>تم الاتصال</option><option value="shipping" ${o.status==='shipping'?'selected':''}>قيد التوصيل</option><option value="done" ${o.status==='done'?'selected':''}>مكتمل</option><option value="cancelled" ${o.status==='cancelled'?'selected':''}>ملغى</option></select></td></tr>`).join('')}</table>`}
 window.updateStatus=async(id,status)=>{await db.from('orders').update({status}).eq('id',id)};
 loadProducts();
+
+// رفع صورة المنتج من الهاتف
+const pForm = $('productForm');
+const picker = document.createElement('input');
+picker.type = 'file';
+picker.accept = 'image/*';
+pForm.elements.image.before(picker);
+picker.addEventListener('change', async () => {
+  const file = picker.files[0];
+  if (!file || !db) return;
+  const btn = pForm.querySelector('button:not([type="button"])');
+  if (btn) btn.disabled = true;
+  pForm.elements.image.value = '';
+  $('adminMsg').textContent = 'جارٍ رفع الصورة...';
+  const name = Date.now() + '.' + file.name.split('.').pop().toLowerCase();
+  const { error } = await db.storage.from('products').upload(name, file);
+  if (error) {
+    $('adminMsg').textContent = 'تعذر رفع الصورة: ' + error.message;
+  } else {
+    pForm.elements.image.value = db.storage.from('products').getPublicUrl(name).data.publicUrl;
+    $('adminMsg').textContent = 'تم رفع الصورة، اضغط حفظ المنتج.';
+  }
+  if (btn) btn.disabled = false;
+});
